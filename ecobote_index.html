@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ECOBOTE — Smart Food Expiry & Leftover Recipe Suggester</title>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <style>
+    :root {
+      --green:#15803d; --green-dark:#14532d; --green-soft:#dcfce7;
+      --amber:#b45309; --red:#b91c1c; --bg:#f3f6f4; --card:#fff;
+      --text:#111827; --muted:#6b7280; --border:#e5e7eb;
+    }
+    * { box-sizing:border-box; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; }
+    body { margin:0; background:var(--bg); color:var(--text); padding:20px; }
+    .wrap { max-width:1120px; margin:0 auto; }
+    header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center;
+      gap:12px; margin-bottom:18px; background:var(--card); padding:16px 20px;
+      border-radius:14px; border:1px solid var(--border); }
+    header h1 { margin:0; color:var(--green-dark); font-size:1.9rem; }
+    header p { margin:4px 0 0; color:var(--muted); font-size:.9rem; }
+    .stats { display:grid; grid-template-columns:repeat(5,1fr); gap:10px; margin-bottom:18px; }
+    .stat-box,.card { background:var(--card); border:1px solid var(--border); border-radius:14px; }
+    .stat-box { padding:12px 14px; }
+    .stat-num { font-size:1.4rem; font-weight:700; color:var(--green); }
+    .stat-label { font-size:.78rem; color:var(--muted); }
+    .main-grid { display:grid; grid-template-columns:1fr 1.4fr; gap:20px; }
+    .card { padding:18px 20px; margin-bottom:18px; box-shadow:0 1px 4px #0000000a; }
+    h2 { margin:0 0 12px; font-size:1.15rem; }
+    label { display:block; font-size:.84rem; font-weight:600; margin:10px 0 4px; }
+    input,select { width:100%; padding:9px 10px; border-radius:8px; border:1px solid #d1d5db; font-size:.9rem; }
+    button { background:var(--green); color:#fff; border:0; border-radius:8px; padding:8px 13px;
+      font-weight:600; cursor:pointer; font-size:.88rem; }
+    button:hover { filter:brightness(.95); }
+    .btn-dark { background:#374151; } .btn-outline { background:#fff; color:var(--text); border:1px solid #d1d5db; }
+    .btn-sm { padding:5px 9px; font-size:.78rem; } .btn-danger { background:var(--red); }
+    .row-btns { display:flex; gap:7px; flex-wrap:wrap; margin-top:9px; align-items:center; }
+    #reader { width:100%; margin-top:10px; border-radius:10px; overflow:hidden; }
+    .status-msg { font-size:.83rem; color:var(--muted); margin-top:8px; }
+    .auto-pill { background:var(--green-soft); color:var(--green-dark); padding:6px 10px;
+      border-radius:8px; font-size:.82rem; font-weight:600; margin-top:6px; }
+    .recipe-card { background:#f0fdf4; border:1px solid #bbf7d0; border-radius:10px; padding:12px; margin-bottom:10px; }
+    .alert-row { display:flex; justify-content:space-between; align-items:center; gap:8px;
+      padding:10px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a;
+      margin-bottom:8px; font-size:.86rem; }
+    table { width:100%; border-collapse:collapse; font-size:.85rem; }
+    th,td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--border); }
+    .shop-row { display:flex; align-items:center; justify-content:space-between; gap:8px;
+      padding:6px 0; border-bottom:1px solid var(--border); font-size:.9rem; }
+    .done-text { text-decoration:line-through; color:var(--muted); }
+    .inline-check { display:inline-flex; align-items:center; gap:5px; font-size:.84rem; cursor:pointer; }
+    .inline-check input { width:auto; }
+    @media(max-width:850px) { .stats { grid-template-columns:repeat(2,1fr); } }
+    @media(max-width:920px) { .main-grid { grid-template-columns:1fr; } }
+    @media(max-width:520px) { body { padding:10px; } .card { padding:14px; }
+      .alert-row { align-items:flex-start; flex-direction:column; } }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>ECOBOTE</h1>
+      <p>Smart Food Expiry Tracker, Barcode & OCR Scanner, and Leftover Recipe Suggester</p>
+    </div>
+    <button type="button" class="btn-dark" onclick="enableBrowserNotifications()">Enable Browser Reminders</button>
+  </header>
+
+  <div class="stats">
+    <div class="stat-box"><div class="stat-num" id="stat-total">0</div><div class="stat-label">Tracked Items</div></div>
+    <div class="stat-box"><div class="stat-num" id="stat-soon" style="color:var(--amber)">0</div><div class="stat-label">Expiring (within 3 days)</div></div>
+    <div class="stat-box"><div class="stat-num" id="stat-consumed">0</div><div class="stat-label">Consumed</div></div>
+    <div class="stat-box"><div class="stat-num" id="stat-saved">100%</div><div class="stat-label">Food Saved</div></div>
+    <div class="stat-box"><div class="stat-num" id="stat-waste" style="color:var(--red)">0%</div><div class="stat-label">Food Wasted</div></div>
+  </div>
+
+  <div class="main-grid">
+    <div>
+      <div class="card">
+        <h2>1. Barcode & Expiry Date OCR Scanner</h2>
+        <div class="row-btns">
+          <button type="button" class="btn-dark" onclick="startBarcodeScanner()">Scan Barcode</button>
+          <button type="button" class="btn-outline" onclick="document.getElementById('ocr-file').click()">Scan Expiry Date (Photo OCR)</button>
+          <input type="file" id="ocr-file" accept="image/*" hidden onchange="runOcrOnImage(event)">
+        </div>
+        <div id="reader"></div>
+        <div id="scanner-status" class="status-msg">Scan a barcode or enter a product name below.</div>
+      </div>
+
+      <div class="card">
+        <h2>2. Add Food Item (Automatic Shelf-Life Estimate)</h2>
+        <form id="item-form">
+          <label for="category">Category</label>
+          <select id="category" onchange="userTouchedCategory=true; applyInstantAutoExpiry()">
+            <option value="Vegetables & Fruits">Vegetables & Fruits (7-day estimate)</option>
+            <option value="Dairy">Dairy (4-day estimate)</option>
+            <option value="Bakery">Bakery (4-day estimate)</option>
+            <option value="Meat & Seafood">Meat & Seafood (2-day estimate)</option>
+            <option value="Packaged">Packaged / Snacks (120-day estimate)</option>
+            <option value="Grains & Pantry">Grains & Pantry (180-day estimate)</option>
+          </select>
+
+          <label for="name">Product Name (auto-detect category)</label>
+          <input type="text" id="name" placeholder="e.g. Tomato, Apple, Milk, Bread, Chicken, Rice" oninput="handleNameAutoDetect()" required>
+
+          <label for="quantity">Quantity</label>
+          <input type="text" id="quantity" placeholder="e.g. 500g, 1L, 4 pcs" required>
+
+          <label for="storage">Storage Location</label>
+          <select id="storage">
+            <option value="Fridge">Fridge</option>
+            <option value="Room Temp">Room Temp / Pantry</option>
+          </select>
+
+          <label for="purchase_date">Purchase Date</label>
+          <input type="date" id="purchase_date" required>
+
+          <label for="expiry_date">Estimated Expiry Date (editable)</label>
+          <input type="date" id="expiry_date" required>
+          <div id="auto-rule-hint" class="auto-pill"></div>
+
+          <label class="inline-check" style="margin-top:12px">
+            <input type="checkbox" id="reminder_enabled" checked>
+            Enable Expiry Reminder Notification
+          </label>
+          <button type="submit" style="width:100%;margin-top:12px">Save to ECOBOTE</button>
+        </form>
+        <p class="status-msg">Shelf-life values are demo estimates only. Always follow the printed expiry/use-by date and food-storage guidance.</p>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>3. Leftover Recipe Suggester</h2>
+        <div id="recipe-mode-note" class="status-msg" style="margin:0 0 10px"></div>
+        <div id="recipes-container"></div>
+      </div>
+
+      <div class="card">
+        <h2>4. Expiry Reminder Alerts & Quick Log</h2>
+        <div id="alerts-container"></div>
+      </div>
+
+      <div class="card">
+        <h2>5. Restock Shopping List</h2>
+        <div style="display:flex;gap:8px;margin-bottom:10px">
+          <input type="text" id="shop-input" placeholder="Add item to buy next...">
+          <button type="button" onclick="addShoppingItem()">Add</button>
+        </div>
+        <div id="shopping-container"></div>
+      </div>
+
+      <div class="card">
+        <h2>6. History Log</h2>
+        <div style="overflow-x:auto">
+          <table>
+            <thead><tr><th>Item</th><th>Category</th><th>Status</th><th>Date</th></tr></thead>
+            <tbody id="history-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const SHELF_LIFE_DAYS = {{ shelf_life_map | tojson }};
+  const PRODUCT_KEYWORDS = {{ product_keywords | tojson }};
+
+  function getLocalTodayIso() {
+    const now = new Date();
+    const offsetMs = now.getTimezoneOffset() * 60000;
+    return new Date(now.getTime() - offsetMs).toISOString().split("T")[0];
+  }
+
+  function addDaysToIso(isoDateStr, daysToAdd) {
+    const parts = isoDateStr.split("-").map(Number);
+    const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+    dt.setDate(dt.getDate() + daysToAdd);
+    return `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,"0")}-${String(dt.getDate()).padStart(2,"0")}`;
+  }
+
+  const todayIso = getLocalTodayIso();
+  document.getElementById("purchase_date").value = todayIso;
+  let qrScanner = null;
+  let userTouchedCategory = false;
+
+  function applyInstantAutoExpiry() {
+    const category = document.getElementById("category").value;
+    const purchaseDate = document.getElementById("purchase_date").value || todayIso;
+    const days = SHELF_LIFE_DAYS[category] || 7;
+    const computedExpiry = addDaysToIso(purchaseDate, days);
+    document.getElementById("expiry_date").value = computedExpiry;
+    document.getElementById("auto-rule-hint").textContent =
+      `Demo estimate: ${category} = +${days} days → ${computedExpiry}`;
+  }
+
+  function handleNameAutoDetect() {
+    if (userTouchedCategory) return;
+    const typed = document.getElementById("name").value.toLowerCase().trim();
+    if (!typed) return;
+    for (const [category, words] of Object.entries(PRODUCT_KEYWORDS)) {
+      if (words.some(word => typed.includes(word))) {
+        document.getElementById("category").value = category;
+        applyInstantAutoExpiry();
+        return;
+      }
+    }
+  }
+
+  async function startBarcodeScanner() {
+    const statusEl = document.getElementById("scanner-status");
+    if (!window.Html5QrcodeScanner) {
+      statusEl.textContent = "Barcode scanner library could not be loaded.";
+      return;
+    }
+    statusEl.textContent = "Starting camera for barcode scan...";
+    try {
+      if (qrScanner) await qrScanner.clear();
+      qrScanner = new Html5QrcodeScanner("reader", {fps:10, qrbox:220}, false);
+      qrScanner.render(async decodedText => {
+        statusEl.textContent = `Barcode ${decodedText} detected. Looking up product...`;
+        await qrScanner.clear().catch(() => {});
+        try {
+          const response = await fetch(`/api/barcode/${encodeURIComponent(decodedText)}`);
+          const data = await response.json();
+          if (data.found) {
+            document.getElementById("name").value = data.name;
+            document.getElementById("quantity").value = data.quantity;
+            document.getElementById("category").value = data.category;
+            userTouchedCategory = true;
+            applyInstantAutoExpiry();
+            statusEl.textContent = `Product found: ${data.name}. Check the estimated date and package label.`;
+          } else statusEl.textContent = data.message;
+        } catch (error) {
+          statusEl.textContent = "Could not look up this barcode. Enter product details manually.";
+        }
+      }, () => {});
+    } catch (error) {
+      statusEl.textContent = "Camera could not start. Check browser camera permission.";
+    }
+  }
+
+  function extractDateFromText(text) {
+    const isoMatch = text.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (isoMatch) return `${isoMatch[1]}-${isoMatch[2].padStart(2,"0")}-${isoMatch[3].padStart(2,"0")}`;
+    const dmyMatch = text.match(/(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/);
+    if (dmyMatch) {
+      let year = dmyMatch[3];
+      if (year.length === 2) year = "20" + year;
+      return `${year}-${dmyMatch[2].padStart(2,"0")}-${dmyMatch[1].padStart(2,"0")}`;
+    }
+    return null;
+  }
+
+  async function runOcrOnImage(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const statusEl = document.getElementById("scanner-status");
+    statusEl.textContent = "Reading date from image using OCR...";
+    try {
+      if (!window.Tesseract) throw new Error("OCR library unavailable");
+      const result = await Tesseract.recognize(file, "eng");
+      const foundDate = extractDateFromText(result.data.text);
+      if (foundDate) {
+        document.getElementById("expiry_date").value = foundDate;
+        statusEl.textContent = `OCR detected date: ${foundDate}. Please verify it against the package.`;
+      } else statusEl.textContent = "No clear date found. Please enter the printed date manually.";
+    } catch (error) {
+      statusEl.textContent = "OCR could not read this image. Enter the printed date manually.";
+    } finally {
+      event.target.value = "";
+    }
+  }
+
+  async function enableBrowserNotifications() {
+    if (!("Notification" in window)) return alert("Browser notifications are not supported.");
+    const permission = await Notification.requestPermission();
+    alert(permission === "granted" ? "Browser reminders enabled." : "Notification permission was not granted.");
+  }
+
+  function triggerDueReminders(items) {
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
+    items.filter(item => item.reminder_enabled && item.days_left >= 0 && item.days_left <= 2)
+      .slice(0, 2).forEach(item => {
+        new Notification("ECOBOTE Expiry Reminder", {
+          body: `${item.name} (${item.quantity}) has an estimated expiry date of ${item.expiry_date}.`
+        });
+      });
+  }
+
+  document.getElementById("item-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const payload = {
+      category: document.getElementById("category").value,
+      storage: document.getElementById("storage").value,
+      name: document.getElementById("name").value,
+      quantity: document.getElementById("quantity").value,
+      purchase_date: document.getElementById("purchase_date").value,
+      expiry_date: document.getElementById("expiry_date").value,
+      reminder_enabled: document.getElementById("reminder_enabled").checked
+    };
+    try {
+      const response = await fetch("/api/items", {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not save item");
+      event.target.reset();
+      userTouchedCategory = false;
+      document.getElementById("purchase_date").value = todayIso;
+      document.getElementById("reminder_enabled").checked = true;
+      applyInstantAutoExpiry();
+      await loadState();
+    } catch (error) {
+      alert(error.message);
+    }
+  });
+
+  async function logItem(id, status, addToShopping) {
+    const response = await fetch(`/api/items/${id}/log`, {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({status, add_to_shopping:addToShopping})
+    });
+    if (!response.ok) alert("Could not update this item.");
+    await loadState();
+  }
+
+  async function addShoppingItem() {
+    const input = document.getElementById("shop-input");
+    if (!input.value.trim()) return;
+    const response = await fetch("/api/shopping", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({name:input.value.trim()})
+    });
+    if (!response.ok) return alert("Could not add shopping item.");
+    input.value = "";
+    await loadState();
+  }
+
+  async function toggleShopping(id) {
+    const response = await fetch(`/api/shopping/${id}/toggle`, {method:"PATCH"});
+    if (!response.ok) alert("Could not update shopping item.");
+    await loadState();
+  }
+
+  async function loadState() {
+    try {
+      const response = await fetch("/api/state");
+      const data = await response.json();
+      document.getElementById("stat-total").textContent = data.stats.total_items;
+      document.getElementById("stat-soon").textContent = data.stats.expiring_soon;
+      document.getElementById("stat-consumed").textContent = data.stats.consumed;
+      document.getElementById("stat-saved").textContent = `${data.stats.saved_pct}%`;
+      document.getElementById("stat-waste").textContent = `${data.stats.waste_pct}%`;
+
+      document.getElementById("recipe-mode-note").textContent = data.using_expiring
+        ? "Recipe ideas prioritize items estimated to expire within 3 days:"
+        : "Recipe ideas based on your tracked items:";
+
+      const recipeEl = document.getElementById("recipes-container");
+      recipeEl.innerHTML = data.recipes.length ? data.recipes.map(recipe => `
+        <div class="recipe-card">
+          <strong>${escapeHtml(recipe.title)}</strong>
+          <div style="font-size:.8rem;color:var(--green);margin:3px 0">Uses: ${recipe.uses.map(escapeHtml).join(", ")}</div>
+          <div style="font-size:.86rem">${escapeHtml(recipe.tip)}</div>
+        </div>`).join("") : "<p class='status-msg'>Add food items to receive recipe suggestions.</p>";
+
+      const alertEl = document.getElementById("alerts-container");
+      alertEl.innerHTML = data.active_items.length ? data.active_items.map(item => {
+        const expiryText = item.days_left < 0 ? `Past estimated date by ${Math.abs(item.days_left)} day(s)`
+          : item.days_left === 0 ? "Estimated date is today"
+          : `${item.days_left} day(s) left (${item.expiry_date})`;
+        return `<div class="alert-row">
+          <div><strong>${escapeHtml(item.name)}</strong> (${escapeHtml(item.quantity)})<br>
+            <small style="color:var(--muted)">${escapeHtml(item.category)} • ${expiryText}</small></div>
+          <div class="row-btns">
+            <button class="btn-sm" onclick="logItem(${item.id},'Consumed',false)">Used</button>
+            <button class="btn-sm btn-outline" onclick="logItem(${item.id},'Consumed',true)">Used + Restock</button>
+            <button class="btn-sm btn-danger" onclick="logItem(${item.id},'Wasted',true)">Wasted</button>
+          </div></div>`;
+      }).join("") : "<p class='status-msg'>No active food items.</p>";
+
+      const shopEl = document.getElementById("shopping-container");
+      shopEl.innerHTML = data.shopping.length ? data.shopping.map(item => `
+        <div class="shop-row">
+          <span class="${item.checked ? "done-text" : ""}">${escapeHtml(item.name)}
+            <small style="color:var(--muted)">(${escapeHtml(item.reason)})</small></span>
+          <button class="btn-sm btn-outline" onclick="toggleShopping(${item.id})">${item.checked ? "Undo" : "Done"}</button>
+        </div>`).join("") : "<p class='status-msg'>Shopping list is empty.</p>";
+
+      document.getElementById("history-body").innerHTML = data.history.map(item => `
+        <tr><td>${escapeHtml(item.name)}</td><td>${escapeHtml(item.category)}</td>
+        <td><strong>${escapeHtml(item.status)}</strong></td><td>${escapeHtml(item.logged_at)}</td></tr>
+      `).join("");
+      triggerDueReminders(data.active_items);
+    } catch (error) {
+      document.getElementById("scanner-status").textContent = "Could not load application data. Refresh the page.";
+    }
+  }
+
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, char => ({
+      "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
+    }[char]));
+  }
+
+  applyInstantAutoExpiry();
+  loadState();
+</script>
+</body>
+</html>
